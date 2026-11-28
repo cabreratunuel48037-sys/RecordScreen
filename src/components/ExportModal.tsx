@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, Film, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Clock, Download, Film, Info, X } from 'lucide-react';
 import { ExportFormat, RecordedClip } from '../types/studio';
 import { formatBytes, formatDuration, sanitizeFilename, triggerBlobDownload } from '../utils/formatters';
 import { EXPORT_FORMATS, exportClipToFormat } from '../utils/videoExporter';
@@ -9,8 +9,64 @@ interface ExportModalProps {
   onClose: () => void;
 }
 
+function getNativeFormat(clip: RecordedClip | null): 'mp4' | 'webm' {
+  if (clip?.mimeType?.toLowerCase().includes('mp4')) return 'mp4';
+  return 'webm';
+}
+
+function formatApproxSeconds(seconds: number): string {
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `${m} min ${rem} s` : `${m} min`;
+}
+
+function estimateConversionRange(
+  clip: RecordedClip,
+  format: ExportFormat,
+  exportFps: number,
+  gifFps: number,
+  gifWidth: number
+): { minSec: number; maxSec: number; note: string } {
+  const durationSec = Math.max(1, clip.durationMs / 1000);
+  const pixelFactor = Math.max(0.4, (clip.width * clip.height) / (1920 * 1080));
+
+  if (format === 'wav') {
+    const base = Math.max(1, durationSec * 0.08);
+    return {
+      minSec: Math.max(1, Math.round(base)),
+      maxSec: Math.max(3, Math.round(base * 2.2)),
+      note: 'Se extraerá únicamente la pista de audio en formato PCM sin pérdida.',
+    };
+  }
+
+  if (format === 'gif') {
+    const frames = Math.min(450, Math.ceil(durationSec * gifFps));
+    const widthFactor = gifWidth / 720;
+    const est = frames * 0.045 * widthFactor;
+    return {
+      minSec: Math.max(2, Math.round(est * 0.75)),
+      maxSec: Math.max(4, Math.round(est * 1.5)),
+      note: `Se procesarán ~${frames} fotogramas a ${gifFps} fps para crear la animación.`,
+    };
+  }
+
+  // Video transcoding (MP4 / MKV / WebM re-encode)
+  const totalFrames = Math.ceil(durationSec * exportFps);
+  const fpsFactor = exportFps / 30;
+  const est = durationSec * 1.15 * pixelFactor * fpsFactor;
+  return {
+    minSec: Math.max(3, Math.round(est * 0.75)),
+    maxSec: Math.max(6, Math.round(est * 1.5)),
+    note: `Se recodificarán ~${totalFrames} fotogramas (${exportFps} fps) en tu navegador.`,
+  };
+}
+
 export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
-  const [selectedFormat, setSelectedFormat] = useState<ExportFormat>('mp4');
+  const nativeFormat = getNativeFormat(clip);
+
+  const [selectedFormat, setSelectedFormat] = useState<ExportFormat>(nativeFormat);
   const [quality, setQuality] = useState<'standard' | 'high'>('high');
   const [gifFps, setGifFps] = useState<10 | 12 | 15>(12);
   const [gifWidth, setGifWidth] = useState<480 | 720 | 960>(720);
@@ -18,22 +74,43 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [stageText, setStageText] = useState('');
+  const [etaSeconds, setEtaSeconds] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [completedFile, setCompletedFile] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const exportStartedAtRef = useRef<number>(0);
 
+  // Reset to native recorded format whenever a new clip is opened
+  useEffect(() => {
+    setSelectedFormat(getNativeFormat(clip));
+    setErrorMsg(null);
+    setCompletedFile(null);
+    setProgress(0);
+    setStageText('');
+    setEtaSeconds(null);
+  }, [clip?.id]);
+
+  // Clear status messages when user switches target format
   useEffect(() => {
     setErrorMsg(null);
     setCompletedFile(null);
     setProgress(0);
     setStageText('');
-  }, [clip?.id, selectedFormat]);
+    setEtaSeconds(null);
+  }, [selectedFormat]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
+
+  const isNativeSelected = selectedFormat === nativeFormat;
+
+  const estimate = useMemo(() => {
+    if (!clip || isNativeSelected) return null;
+    return estimateConversionRange(clip, selectedFormat, exportFps, gifFps, gifWidth);
+  }, [clip, isNativeSelected, selectedFormat, exportFps, gifFps, gifWidth]);
 
   if (!clip) return null;
 
@@ -42,7 +119,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
     setCompletedFile(null);
     setIsExporting(true);
     setProgress(0);
-    setStageText('Iniciando exportación...');
+    setEtaSeconds(null);
+    setStageText(
+      isNativeSelected ? 'Preparando descarga directa...' : 'Iniciando conversión...'
+    );
+    exportStartedAtRef.current = performance.now();
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -56,6 +137,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
         onProgress: (pct, stage) => {
           setProgress(pct);
           setStageText(stage);
+          if (pct >= 8 && pct < 99) {
+            const elapsedSec = (performance.now() - exportStartedAtRef.current) / 1000;
+            const totalEstSec = (elapsedSec / pct) * 100;
+            setEtaSeconds(Math.max(1, Math.round(totalEstSec - elapsedSec)));
+          } else if (pct >= 99) {
+            setEtaSeconds(0);
+          }
         },
         signal: controller.signal,
       });
@@ -75,9 +163,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
       }
     } finally {
       setIsExporting(false);
+      setEtaSeconds(null);
       abortRef.current = null;
     }
   };
+
+  // Order formats so the native recorded format appears first
+  const orderedFormats = [...EXPORT_FORMATS].sort((a, b) => {
+    if (a.id === nativeFormat) return -1;
+    if (b.id === nativeFormat) return 1;
+    return 0;
+  });
 
   return (
     <div
@@ -142,15 +238,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
           </div>
 
           {/* Right: Format Selection & Options */}
-          <div className="lg:col-span-5 p-6 space-y-5">
+          <div className="lg:col-span-5 p-6 space-y-4">
             <div className="space-y-2.5">
-              <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                Formato de destino
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  Formato de exportación
+                </h3>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Grabado en .{nativeFormat}
+                </span>
+              </div>
 
               <div className="space-y-2">
-                {EXPORT_FORMATS.map((fmt) => {
+                {orderedFormats.map((fmt) => {
                   const active = selectedFormat === fmt.id;
+                  const isOriginal = fmt.id === nativeFormat;
                   const disabled = fmt.id === 'wav' && !clip.hasAudio;
                   return (
                     <button
@@ -168,13 +270,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
                         <span className="text-sm font-semibold flex items-center gap-2">
                           <Film className="w-3.5 h-3.5 text-blue-400" />
                           <span>{fmt.label}</span>
+                          {isOriginal && (
+                            <span className="text-[11px] font-medium text-emerald-400">
+                              · Formato original
+                            </span>
+                          )}
                         </span>
                         <span className="text-[11px] font-mono text-slate-400">
-                          .{fmt.extension} · {fmt.badge}
+                          {isOriginal ? 'Descarga directa' : `.${fmt.extension} · Conversión`}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-400 leading-relaxed">
-                        {fmt.description}
+                        {isOriginal
+                          ? 'Entrega el archivo exacto tal como se grabó, de forma inmediata y sin pérdida por recodificación.'
+                          : fmt.description}
                       </p>
                     </button>
                   );
@@ -182,8 +291,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
               </div>
             </div>
 
-            {/* Format-specific export settings */}
-            {selectedFormat !== 'wav' && selectedFormat !== 'gif' && (
+            {/* Format-specific export settings (only when converting) */}
+            {!isNativeSelected && selectedFormat !== 'wav' && selectedFormat !== 'gif' && (
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-300 block">
@@ -254,13 +363,46 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
               </div>
             )}
 
+            {/* Conversion warning & approximate duration estimate */}
+            {!isNativeSelected && estimate && !isExporting && (
+              <div className="p-3 rounded-lg bg-amber-950/35 border border-amber-500/30 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2 text-amber-200 font-medium">
+                  <span className="flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Requiere conversión de formato</span>
+                  </span>
+                  <span className="font-mono tabular-nums text-amber-300">
+                    ~{formatApproxSeconds(estimate.minSec)} – {formatApproxSeconds(estimate.maxSec)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-200/80 leading-relaxed">
+                  {estimate.note} Si buscas descarga instantánea sin espera, elige{' '}
+                  <strong className="text-amber-100">.{nativeFormat}</strong>.
+                </p>
+              </div>
+            )}
+
+            {isNativeSelected && !isExporting && !completedFile && (
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-[#0B0E14] border border-[#1E2432] text-xs text-slate-300 leading-relaxed">
+                <Info className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  Descarga directa del video original en{' '}
+                  <strong className="text-white font-mono">.{nativeFormat}</strong> sin
+                  tiempo de conversión.
+                </span>
+              </div>
+            )}
+
             {/* Progress / Status */}
             {isExporting && (
               <div className="space-y-2 p-3 rounded-lg bg-[#0B0E14] border border-[#202738]">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-slate-300 truncate">{stageText}</span>
-                  <span className="font-mono tabular-nums text-blue-400">
+                  <span className="font-mono tabular-nums text-blue-400 shrink-0">
                     {progress}%
+                    {etaSeconds !== null && etaSeconds > 0
+                      ? ` · ~${formatApproxSeconds(etaSeconds)}`
+                      : ''}
                   </span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-[#1C2333] overflow-hidden">
@@ -286,7 +428,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
             )}
 
             {/* Action Buttons */}
-            <div className="pt-2 flex items-center gap-2.5">
+            <div className="pt-1 flex items-center gap-2.5">
               {isExporting ? (
                 <button
                   type="button"
@@ -299,11 +441,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({ clip, onClose }) => {
                 <button
                   type="button"
                   onClick={handleExport}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors"
+                  className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-white text-xs font-semibold transition-colors ${
+                    isNativeSelected
+                      ? 'bg-emerald-600 hover:bg-emerald-500'
+                      : 'bg-blue-600 hover:bg-blue-500'
+                  }`}
                 >
                   <Download className="w-4 h-4" />
                   <span>
-                    Exportar y descargar .{selectedFormat}
+                    {isNativeSelected
+                      ? `Descargar original (.${selectedFormat})`
+                      : `Convertir y descargar (.${selectedFormat})`}
                   </span>
                 </button>
               )}

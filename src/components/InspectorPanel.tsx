@@ -1157,6 +1157,55 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <section className="space-y-3.5">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-slate-300 block">
+                  Formato nativo de grabación
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'webm', label: 'WebM (VP9)' },
+                      { id: 'mp4', label: 'MP4 (H.264)' },
+                    ] as const
+                  ).map((fmt) => {
+                    const mp4Supported =
+                      typeof MediaRecorder !== 'undefined' &&
+                      (MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42E01E,mp4a.40.2') ||
+                        MediaRecorder.isTypeSupported('video/mp4'));
+                    const disabled = isRecordingOrPaused || (fmt.id === 'mp4' && !mp4Supported);
+                    return (
+                      <button
+                        key={fmt.id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          onChangeOutputConfig((prev) => ({
+                            ...prev,
+                            preferredContainer: fmt.id,
+                          }))
+                        }
+                        title={
+                          fmt.id === 'mp4' && !mp4Supported
+                            ? 'Tu navegador no soporta grabación directa en MP4; graba en WebM y convierte al exportar.'
+                            : undefined
+                        }
+                        className={`py-2 px-2.5 rounded-lg text-xs font-medium border transition-colors disabled:opacity-40 ${
+                          outputConfig.preferredContainer === fmt.id
+                            ? 'bg-[#1E2738] border-blue-500 text-white'
+                            : 'bg-[#0B0E14] border-[#222938] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {fmt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Al terminar, podrás descargar el archivo original al instante o convertirlo
+                  a otros formatos.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-slate-300 block">
                   Cuenta atrás previa
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">

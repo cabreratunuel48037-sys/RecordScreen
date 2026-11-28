@@ -70,6 +70,7 @@ export interface OutputConfig {
   bitrate: BitratePreset;
   countdownSeconds: 0 | 3 | 5;
   canvasBackdrop: string;
+  preferredContainer: 'webm' | 'mp4';
 }
 
 export interface RecordedClip {

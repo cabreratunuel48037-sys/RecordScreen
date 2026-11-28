@@ -72,6 +72,7 @@ export default function App() {
     bitrate: 'high',
     countdownSeconds: 3,
     canvasBackdrop: '#0E121A',
+    preferredContainer: 'webm',
   });
 
   const [displayStream, setDisplayStream] = useState<MediaStream | null>(null);
@@ -434,7 +435,7 @@ export default function App() {
       ...audioTracks,
     ]);
 
-    const mimeType = selectBestRecordingMimeType('webm');
+    const mimeType = selectBestRecordingMimeType(outputConfig.preferredContainer);
     const options: MediaRecorderOptions = {
       videoBitsPerSecond: BITRATE_MAP[outputConfig.bitrate],
     };
@@ -494,7 +495,13 @@ export default function App() {
     mediaRecorderRef.current = recorder;
     recorder.start(500);
     setRecordingStatus('recording');
-  }, [outputConfig.fps, outputConfig.bitrate, getMixedAudioTracks, canvasDimensions]);
+  }, [
+    outputConfig.fps,
+    outputConfig.bitrate,
+    outputConfig.preferredContainer,
+    getMixedAudioTracks,
+    canvasDimensions,
+  ]);
 
   const startRecordingFlow = useCallback(async () => {
     setAppError(null);
