@@ -1,0 +1,6 @@
+{
+  "name": "Kroma Studio",
+  "description": "Estudio profesional de grabación de pantalla con cámara con máscaras personalizables, mezcla de audio del sistema y micrófono, selección de área y exportación multiformato.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
