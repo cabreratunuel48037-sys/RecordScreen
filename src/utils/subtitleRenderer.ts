@@ -8,6 +8,7 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   verticalOffsetPct: 8,
   align: 'center',
   maxWidthPct: 80,
+  maxLines: 2,
   fontFamily: 'Montserrat',
   fontSizePx: 46,
   fontWeight: 800,
@@ -28,7 +29,7 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   extrusion3DColor: '#1E293B',
   bgMode: 'none',
   bgColor: '#0B0E14',
-  bgOpacity: 0.78,
+  bgOpacity: 0,
   bgRadius: 12,
   bgPaddingX: 16,
   bgPaddingY: 8,
@@ -115,6 +116,7 @@ export const SUBTITLE_STYLE_PRESETS: SubtitlePreset[] = [
       extrusion3DDepth: 3,
       extrusion3DColor: '#1E1B4B',
       bgMode: 'none',
+      bgOpacity: 0,
       highlightTextColor: '#FDE047',
       animation: 'pop',
     },
@@ -138,6 +140,7 @@ export const SUBTITLE_STYLE_PRESETS: SubtitlePreset[] = [
       extrusion3DDepth: 7,
       extrusion3DColor: '#E11D48',
       bgMode: 'none',
+      bgOpacity: 0,
       highlightTextColor: '#FFFFFF',
       animation: 'slide-up',
     },
@@ -190,6 +193,82 @@ export const SUBTITLE_LANGUAGES = [
   { label: 'Deutsch', value: 'de-DE' },
   { label: 'Italiano', value: 'it-IT' },
 ];
+
+/**
+ * Splits a long block of text into balanced short subtitle cues with proportionally
+ * distributed start/end timestamps so each cue comfortably fits within 1–2 rows.
+ */
+export function splitTextIntoSubtitleCues(
+  text: string,
+  startMs: number,
+  endMs: number,
+  maxWordsPerCue = 9,
+  idPrefix = 'cue'
+): SubtitleCue[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const safeStart = Math.max(0, startMs);
+  const safeEnd = Math.max(safeStart + 350, endMs);
+
+  if (words.length <= maxWordsPerCue) {
+    return [
+      {
+        id: `${idPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        startMs: safeStart,
+        endMs: safeEnd,
+        text: words.join(' '),
+      },
+    ];
+  }
+
+  const chunks: string[][] = [];
+  let current: string[] = [];
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    current.push(w);
+    const endsSentence = /[.!?;,]$/.test(w);
+    const shouldBreak =
+      current.length >= maxWordsPerCue ||
+      (endsSentence && current.length >= Math.max(4, Math.floor(maxWordsPerCue * 0.55)));
+
+    if (shouldBreak && i < words.length - 1) {
+      chunks.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) {
+    // Merge trailing 1–2 orphan words into previous chunk if it stays reasonable
+    if (current.length <= 2 && chunks.length > 0) {
+      chunks[chunks.length - 1].push(...current);
+    } else {
+      chunks.push(current);
+    }
+  }
+
+  const totalWords = chunks.reduce((sum, ch) => sum + ch.length, 0);
+  const totalDuration = safeEnd - safeStart;
+  let cursorMs = safeStart;
+
+  return chunks.map((chunkWords, idx) => {
+    const fraction = chunkWords.length / totalWords;
+    const chunkDur =
+      idx === chunks.length - 1
+        ? Math.max(250, safeEnd - cursorMs)
+        : Math.max(250, Math.round(totalDuration * fraction));
+    const cStart = cursorMs;
+    const cEnd = idx === chunks.length - 1 ? safeEnd : Math.min(safeEnd, cStart + chunkDur);
+    cursorMs = cEnd;
+
+    return {
+      id: `${idPrefix}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      startMs: cStart,
+      endMs: Math.max(cStart + 250, cEnd),
+      text: chunkWords.join(' '),
+    };
+  });
+}
 
 function hexToRgba(hexOrRgba: string, alphaOverride?: number): string {
   if (hexOrRgba.startsWith('rgba') || hexOrRgba.startsWith('rgb')) {
@@ -293,8 +372,8 @@ export function findActiveCue(
 }
 
 /**
- * Renders a single subtitle cue (or preview text) onto any CanvasRenderingContext2D
- * with identical styling across live preview, editor preview, and exported video.
+ * Renders a subtitle cue onto any CanvasRenderingContext2D, automatically paginating
+ * wrapped lines so it never exceeds style.maxLines rows on screen at once.
  */
 export function renderSubtitleCueOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -312,6 +391,7 @@ export function renderSubtitleCueOnCanvas(
   const letterSpacing = style.letterSpacingPx * scale;
   const lineHeight = fontSize * 1.28;
   const maxWidth = canvasWidth * (style.maxWidthPct / 100);
+  const safeMaxLines = Math.max(1, Math.min(6, Math.round(style.maxLines || 2)));
 
   const fontStyle = style.italic ? 'italic ' : '';
   const fontString = `${fontStyle}${style.fontWeight} ${fontSize}px "${style.fontFamily}", "DM Sans", sans-serif`;
@@ -330,58 +410,25 @@ export function renderSubtitleCueOnCanvas(
     return;
   }
 
-  // Compute cue animation progress
   const cueDuration = Math.max(200, cue.endMs - cue.startMs);
   const elapsed = Math.max(0, currentTimeMs - cue.startMs);
   const progress = Math.max(0, Math.min(1, elapsed / cueDuration));
 
-  let globalAlpha = 1;
-  let animScale = 1;
-  let animOffsetY = 0;
-
-  if (style.animation === 'fade') {
-    const fadeWindow = Math.min(220, cueDuration * 0.25);
-    const fadeIn = Math.min(1, elapsed / fadeWindow);
-    const fadeOut = Math.min(1, Math.max(0, (cue.endMs - currentTimeMs) / fadeWindow));
-    globalAlpha = Math.min(fadeIn, fadeOut);
-  } else if (style.animation === 'pop') {
-    const t = Math.min(1, elapsed / 180);
-    // Elastic settle
-    animScale = t < 1 ? 0.72 + 0.34 * Math.sin((t * Math.PI) / 1.4) : 1;
-    globalAlpha = Math.min(1, elapsed / 90);
-  } else if (style.animation === 'slide-up') {
-    const t = Math.min(1, elapsed / 200);
-    const eased = 1 - Math.pow(1 - t, 3);
-    animOffsetY = (1 - eased) * 26 * scale;
-    globalAlpha = eased;
-  }
-
-  // Determine visible words for typewriter / active word index for karaoke
-  const visibleWordCount =
-    style.animation === 'typewriter'
-      ? Math.max(1, Math.ceil(progress * rawWords.length))
-      : rawWords.length;
-
-  const activeWordIndex =
-    style.animation === 'karaoke'
-      ? Math.min(rawWords.length - 1, Math.floor(progress * rawWords.length))
-      : -1;
-
   const spaceWidth = Math.max(fontSize * 0.28, ctx.measureText(' ').width + letterSpacing);
 
-  // Word wrap
-  const lines: WrappedLine[] = [];
+  // 1. Wrap ALL words into lines first so we can paginate cleanly by maxLines
+  const allWrappedLines: WrappedLine[] = [];
   let currentLineWords: WordToken[] = [];
   let currentLineWidth = 0;
 
-  for (let i = 0; i < visibleWordCount; i++) {
+  for (let i = 0; i < rawWords.length; i++) {
     const wordText = rawWords[i];
     const wordW = measureWordWithSpacing(ctx, wordText, letterSpacing);
     const nextWidth =
       currentLineWords.length === 0 ? wordW : currentLineWidth + spaceWidth + wordW;
 
     if (currentLineWords.length > 0 && nextWidth > maxWidth) {
-      lines.push({ words: currentLineWords, totalWidth: currentLineWidth });
+      allWrappedLines.push({ words: currentLineWords, totalWidth: currentLineWidth });
       currentLineWords = [{ text: wordText, index: i, width: wordW }];
       currentLineWidth = wordW;
     } else {
@@ -390,7 +437,97 @@ export function renderSubtitleCueOnCanvas(
     }
   }
   if (currentLineWords.length > 0) {
-    lines.push({ words: currentLineWords, totalWidth: currentLineWidth });
+    allWrappedLines.push({ words: currentLineWords, totalWidth: currentLineWidth });
+  }
+
+  // 2. Group lines into pages of at most safeMaxLines rows
+  const pages: WrappedLine[][] = [];
+  for (let i = 0; i < allWrappedLines.length; i += safeMaxLines) {
+    pages.push(allWrappedLines.slice(i, i + safeMaxLines));
+  }
+
+  // Pick active page weighted by word count
+  let activePageIdx = 0;
+  let pageStartProgress = 0;
+  let pageEndProgress = 1;
+
+  if (pages.length > 1) {
+    const totalW = rawWords.length;
+    let accum = 0;
+    for (let p = 0; p < pages.length; p++) {
+      const pageWords = pages[p].reduce((sum, l) => sum + l.words.length, 0);
+      const startP = accum / totalW;
+      accum += pageWords;
+      const endP = accum / totalW;
+      if (progress <= endP || p === pages.length - 1) {
+        activePageIdx = p;
+        pageStartProgress = startP;
+        pageEndProgress = endP;
+        break;
+      }
+    }
+  }
+
+  const pageLines = pages[activePageIdx];
+  const pageSpan = Math.max(0.001, pageEndProgress - pageStartProgress);
+  const pageLocalProgress = Math.max(
+    0,
+    Math.min(1, (progress - pageStartProgress) / pageSpan)
+  );
+  const pageElapsedMs = pageLocalProgress * cueDuration * pageSpan;
+  const pageDurationMs = Math.max(200, cueDuration * pageSpan);
+
+  // Typewriter reveals words within the active page
+  const pageWordIds = pageLines.flatMap((l) => l.words.map((w) => w.index));
+  const maxVisiblePageWordIdx =
+    style.animation === 'typewriter'
+      ? pageWordIds[
+          Math.min(
+            pageWordIds.length - 1,
+            Math.max(0, Math.ceil(pageLocalProgress * pageWordIds.length) - 1)
+          )
+        ]
+      : Number.MAX_SAFE_INTEGER;
+
+  // Build final visible lines (accounting for typewriter truncation)
+  const lines: WrappedLine[] = [];
+  for (const line of pageLines) {
+    const kept = line.words.filter((w) => w.index <= maxVisiblePageWordIdx);
+    if (kept.length === 0) continue;
+    const width =
+      kept.reduce((sum, w) => sum + w.width, 0) +
+      Math.max(0, kept.length - 1) * spaceWidth;
+    lines.push({ words: kept, totalWidth: width });
+  }
+  if (lines.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  const activeWordIndex =
+    style.animation === 'karaoke'
+      ? Math.min(rawWords.length - 1, Math.floor(progress * rawWords.length))
+      : -1;
+
+  // Compute cue/page entry animation
+  let globalAlpha = 1;
+  let animScale = 1;
+  let animOffsetY = 0;
+
+  if (style.animation === 'fade') {
+    const fadeWindow = Math.min(200, pageDurationMs * 0.25);
+    const fadeIn = Math.min(1, pageElapsedMs / fadeWindow);
+    const fadeOut = Math.min(1, Math.max(0, (pageDurationMs - pageElapsedMs) / fadeWindow));
+    globalAlpha = Math.min(fadeIn, fadeOut);
+  } else if (style.animation === 'pop') {
+    const t = Math.min(1, pageElapsedMs / 180);
+    animScale = t < 1 ? 0.72 + 0.34 * Math.sin((t * Math.PI) / 1.4) : 1;
+    globalAlpha = Math.min(1, pageElapsedMs / 90);
+  } else if (style.animation === 'slide-up') {
+    const t = Math.min(1, pageElapsedMs / 200);
+    const eased = 1 - Math.pow(1 - t, 3);
+    animOffsetY = (1 - eased) * 26 * scale;
+    globalAlpha = eased;
   }
 
   const totalBlockHeight = lines.length * lineHeight;
@@ -405,7 +542,7 @@ export function renderSubtitleCueOnCanvas(
         ? canvasWidth - sideMargin
         : canvasWidth / 2;
 
-  // Anchor Y (center of subtitle block)
+  // Anchor Y
   const offsetPx = canvasHeight * (style.verticalOffsetPct / 100);
   let blockTopY = 0;
   if (style.position === 'top') {
@@ -430,9 +567,10 @@ export function renderSubtitleCueOnCanvas(
   const padX = style.bgPaddingX * scale;
   const padY = style.bgPaddingY * scale;
   const bgRadius = style.bgRadius * scale;
+  const hasVisibleBg = style.bgMode !== 'none' && style.bgOpacity > 0.005;
 
-  // Draw full-cue background box
-  if (style.bgMode === 'box') {
+  // Draw full-cue background box only if opacity > 0
+  if (style.bgMode === 'box' && hasVisibleBg) {
     const boxW = maxLineWidth + padX * 2;
     const boxH = totalBlockHeight + padY * 2 - (lineHeight - fontSize) * 0.35;
     const boxX =
@@ -465,7 +603,6 @@ export function renderSubtitleCueOnCanvas(
   const extrudeDepth = Math.round(style.extrusion3DDepth * scale);
   const outlineW = style.outlineWidth * scale;
 
-  // Render line by line, word by word
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
     const lineY = blockTopY + lineIdx * lineHeight + lineHeight / 2;
@@ -481,9 +618,9 @@ export function renderSubtitleCueOnCanvas(
       const isHighlightedWord =
         activeWordIndex >= 0 && word.index === activeWordIndex;
 
-      // Word highlight pill background
       if (
         style.bgMode === 'word-highlight' &&
+        hasVisibleBg &&
         (isHighlightedWord || style.animation !== 'karaoke')
       ) {
         const pillPadX = padX * 0.55;
@@ -500,7 +637,6 @@ export function renderSubtitleCueOnCanvas(
         ctx.restore();
       }
 
-      // 1. 3D Extrusion layers
       if (extrudeDepth > 0) {
         ctx.save();
         ctx.fillStyle = style.extrusion3DColor;
@@ -517,7 +653,6 @@ export function renderSubtitleCueOnCanvas(
         ctx.restore();
       }
 
-      // 2. Shadow + Outline
       if (outlineW > 0) {
         ctx.save();
         if (style.shadowBlur > 0 || style.shadowOffsetY > 0) {
@@ -532,7 +667,6 @@ export function renderSubtitleCueOnCanvas(
         ctx.restore();
       }
 
-      // 3. Main fill (with shadow if no outline)
       ctx.save();
       if (outlineW <= 0 && (style.shadowBlur > 0 || style.shadowOffsetY > 0)) {
         ctx.shadowColor = style.shadowColor;
@@ -541,9 +675,7 @@ export function renderSubtitleCueOnCanvas(
         ctx.shadowOffsetY = style.shadowOffsetY * scale;
       }
 
-      if (isHighlightedWord && style.bgMode !== 'word-highlight') {
-        ctx.fillStyle = style.highlightTextColor;
-      } else if (isHighlightedWord && style.bgMode === 'word-highlight') {
+      if (isHighlightedWord) {
         ctx.fillStyle = style.highlightTextColor;
       } else {
         ctx.fillStyle = style.useGradient ? textGradient : style.color;

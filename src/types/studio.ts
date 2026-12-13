@@ -47,6 +47,7 @@ export interface SubtitleStyleConfig {
   verticalOffsetPct: number; // 4 to 45 (% from edge or center)
   align: SubtitleAlign;
   maxWidthPct: number; // 40 to 95
+  maxLines: number; // 1 to 6 rows max on screen at once
   fontFamily: string;
   fontSizePx: number; // reference size at 1080p height (24 to 96)
   fontWeight: 600 | 700 | 800;

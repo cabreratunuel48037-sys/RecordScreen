@@ -159,6 +159,31 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
             className="w-full studio-slider"
           />
         </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-300">Máximo de filas en pantalla</span>
+            <span className="font-mono tabular-nums text-slate-400">
+              {styleConfig.maxLines} {styleConfig.maxLines === 1 ? 'fila' : 'filas'}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {[1, 2, 3, 4, 5].map((lines) => (
+              <button
+                key={lines}
+                type="button"
+                onClick={() => update('maxLines', lines)}
+                className={`py-1.5 rounded-lg text-xs font-mono border transition-colors ${
+                  styleConfig.maxLines === lines
+                    ? 'bg-[#1E2738] border-blue-500 text-white'
+                    : 'bg-[#0B0E14] border-[#222938] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {lines}
+              </button>
+            ))}
+          </div>
+        </div>
       </section>
 
       <div className="border-t border-[#1E2432]" />
@@ -446,9 +471,16 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
 
       {/* Highlight / Background Box */}
       <section className="space-y-3">
-        <h4 className="text-xs font-semibold text-slate-200 uppercase tracking-wider">
-          Resaltado y fondo
-        </h4>
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-semibold text-slate-200 uppercase tracking-wider">
+            Fondo y resaltado
+          </h4>
+          <span className="text-[11px] font-mono text-slate-400">
+            {styleConfig.bgMode === 'none' || styleConfig.bgOpacity <= 0.005
+              ? '100% transparente'
+              : `${Math.round(styleConfig.bgOpacity * 100)}% opacidad`}
+          </span>
+        </div>
 
         <div className="grid grid-cols-3 gap-1.5">
           {(
@@ -461,7 +493,18 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
             <button
               key={m.id}
               type="button"
-              onClick={() => update('bgMode', m.id)}
+              onClick={() =>
+                onChange((prev) => ({
+                  ...prev,
+                  bgMode: m.id,
+                  bgOpacity:
+                    m.id === 'none'
+                      ? 0
+                      : prev.bgOpacity <= 0.01
+                        ? 0.78
+                        : prev.bgOpacity,
+                }))
+              }
               className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-colors ${
                 styleConfig.bgMode === m.id
                   ? 'bg-[#1E2738] border-blue-500 text-white'
@@ -477,7 +520,7 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#0B0E14] border border-[#222938] text-xs text-slate-300">
-                <span>Fondo</span>
+                <span>Color fondo</span>
                 <input
                   type="color"
                   value={styleConfig.bgColor}
@@ -495,7 +538,7 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={0.15}
+                  min={0}
                   max={1}
                   step={0.05}
                   value={styleConfig.bgOpacity}
@@ -507,7 +550,7 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
 
             <div className="space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300">Redondez del resaltado</span>
+                <span className="text-slate-300">Redondez del fondo</span>
                 <span className="font-mono tabular-nums text-slate-400">
                   {styleConfig.bgRadius} px
                 </span>
@@ -521,6 +564,44 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
                 onChange={(e) => update('bgRadius', Number(e.target.value))}
                 className="w-full studio-slider"
               />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>Relleno X</span>
+                  <span className="font-mono tabular-nums text-slate-400">
+                    {styleConfig.bgPaddingX} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={28}
+                  step={1}
+                  value={styleConfig.bgPaddingX}
+                  onChange={(e) => update('bgPaddingX', Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>Relleno Y</span>
+                  <span className="font-mono tabular-nums text-slate-400">
+                    {styleConfig.bgPaddingY} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={20}
+                  step={1}
+                  value={styleConfig.bgPaddingY}
+                  onChange={(e) => update('bgPaddingY', Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </div>
             </div>
           </div>
         )}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RecordingStatus, SubtitleCue } from '../types/studio';
+import { splitTextIntoSubtitleCues } from '../utils/subtitleRenderer';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -47,9 +48,13 @@ interface UseSpeechDictationOptions {
   getElapsedMs: () => number;
 }
 
+const MAX_WORDS_PER_LIVE_CUE = 9;
+const INTERIM_COMMIT_THRESHOLD = 13;
+
 /**
  * Uses the browser's built-in SpeechRecognition (Chrome / Chromium) for live voice dictation
- * without requiring any external API keys.
+ * without requiring any external API keys, automatically segmenting long continuous speech
+ * into short, accurately timed 1-2 line subtitle cues.
  */
 export function useSpeechDictation({
   enabled,
@@ -66,12 +71,21 @@ export function useSpeechDictation({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const shouldBeActiveRef = useRef(false);
   const utteranceStartMsRef = useRef<number | null>(null);
+  const committedWordsByIdxRef = useRef<Map<number, number>>(new Map());
   const cuesRef = useRef<SubtitleCue[]>([]);
   const getElapsedMsRef = useRef(getElapsedMs);
   getElapsedMsRef.current = getElapsedMs;
 
+  const appendCues = useCallback((newCues: SubtitleCue[]) => {
+    if (newCues.length === 0) return;
+    const next = [...cuesRef.current, ...newCues];
+    cuesRef.current = next;
+    setDictatedCues(next);
+  }, []);
+
   const resetCues = useCallback(() => {
     cuesRef.current = [];
+    committedWordsByIdxRef.current.clear();
     setDictatedCues([]);
     setInterimText('');
     utteranceStartMsRef.current = null;
@@ -86,20 +100,14 @@ export function useSpeechDictation({
           0,
           Math.min(endMs - 300, utteranceStartMsRef.current ?? endMs - 1800)
         );
-        const cue: SubtitleCue = {
-          id: `cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          startMs,
-          endMs,
-          text: cleaned,
-        };
-        const next = [...cuesRef.current, cue];
-        cuesRef.current = next;
-        setDictatedCues(next);
+        appendCues(
+          splitTextIntoSubtitleCues(cleaned, startMs, endMs, MAX_WORDS_PER_LIVE_CUE, 'live')
+        );
       }
       utteranceStartMsRef.current = null;
       return '';
     });
-  }, []);
+  }, [appendCues]);
 
   useEffect(() => {
     const Ctor = getSpeechRecognitionCtor();
@@ -118,11 +126,14 @@ export function useSpeechDictation({
       if (recordingStatus === 'paused' || recordingStatus === 'idle') {
         flushInterimAsCue();
       }
+      committedWordsByIdxRef.current.clear();
       setIsListening(false);
       return;
     }
 
     setDictationError(null);
+    committedWordsByIdxRef.current.clear();
+
     const recognition = new Ctor!();
     recognition.continuous = true;
     recognition.interimResults = true;
@@ -130,33 +141,69 @@ export function useSpeechDictation({
 
     recognition.onresult = (event) => {
       let interimBuf = '';
+      const nowMs = Math.max(250, getElapsedMsRef.current());
+
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         const transcript = res[0]?.transcript?.trim() ?? '';
         if (!transcript) continue;
 
+        const allWords = transcript.split(/\s+/).filter(Boolean);
+        const alreadyCommitted = committedWordsByIdxRef.current.get(i) ?? 0;
+        const remainingWords = allWords.slice(alreadyCommitted);
+
         if (res.isFinal) {
-          const endMs = Math.max(300, getElapsedMsRef.current());
-          const approxWordDuration = Math.max(900, transcript.split(/\s+/).length * 420);
-          const startMs = Math.max(
-            0,
-            Math.min(endMs - 250, utteranceStartMsRef.current ?? endMs - approxWordDuration)
-          );
-          const cue: SubtitleCue = {
-            id: `cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            startMs,
-            endMs,
-            text: transcript,
-          };
-          const next = [...cuesRef.current, cue];
-          cuesRef.current = next;
-          setDictatedCues(next);
+          if (remainingWords.length > 0) {
+            const remainingText = remainingWords.join(' ');
+            const approxDur = Math.max(900, remainingWords.length * 400);
+            const startMs = Math.max(
+              0,
+              Math.min(nowMs - 250, utteranceStartMsRef.current ?? nowMs - approxDur)
+            );
+            appendCues(
+              splitTextIntoSubtitleCues(
+                remainingText,
+                startMs,
+                nowMs,
+                MAX_WORDS_PER_LIVE_CUE,
+                'live'
+              )
+            );
+          }
+          committedWordsByIdxRef.current.delete(i);
           utteranceStartMsRef.current = null;
         } else {
           if (utteranceStartMsRef.current === null) {
-            utteranceStartMsRef.current = Math.max(0, getElapsedMsRef.current());
+            utteranceStartMsRef.current = Math.max(0, nowMs - 300);
           }
-          interimBuf += (interimBuf ? ' ' : '') + transcript;
+
+          // Segment continuous long interim speech every ~9 words so cues never pile up
+          let wordsCursor = remainingWords;
+          let committedCount = alreadyCommitted;
+          while (wordsCursor.length >= INTERIM_COMMIT_THRESHOLD) {
+            const chunk = wordsCursor.slice(0, MAX_WORDS_PER_LIVE_CUE);
+            const startMs = Math.max(
+              0,
+              Math.min(nowMs - 250, utteranceStartMsRef.current ?? nowMs - 2800)
+            );
+            appendCues(
+              splitTextIntoSubtitleCues(
+                chunk.join(' '),
+                startMs,
+                nowMs,
+                MAX_WORDS_PER_LIVE_CUE,
+                'live'
+              )
+            );
+            committedCount += chunk.length;
+            committedWordsByIdxRef.current.set(i, committedCount);
+            utteranceStartMsRef.current = nowMs;
+            wordsCursor = wordsCursor.slice(MAX_WORDS_PER_LIVE_CUE);
+          }
+
+          if (wordsCursor.length > 0) {
+            interimBuf += (interimBuf ? ' ' : '') + wordsCursor.join(' ');
+          }
         }
       }
       setInterimText(interimBuf);
@@ -179,6 +226,7 @@ export function useSpeechDictation({
     };
 
     recognition.onend = () => {
+      committedWordsByIdxRef.current.clear();
       if (shouldBeActiveRef.current) {
         try {
           recognition.start();
@@ -208,7 +256,7 @@ export function useSpeechDictation({
       recognitionRef.current = null;
       setIsListening(false);
     };
-  }, [enabled, language, recordingStatus, flushInterimAsCue]);
+  }, [enabled, language, recordingStatus, flushInterimAsCue, appendCues]);
 
   const getSnapshotCues = useCallback((): SubtitleCue[] => {
     const cleanedInterim = interimText.trim();
@@ -220,12 +268,13 @@ export function useSpeechDictation({
     );
     return [
       ...cuesRef.current,
-      {
-        id: `cue-${Date.now()}-final`,
+      ...splitTextIntoSubtitleCues(
+        cleanedInterim,
         startMs,
         endMs,
-        text: cleanedInterim,
-      },
+        MAX_WORDS_PER_LIVE_CUE,
+        'live'
+      ),
     ];
   }, [interimText]);
 

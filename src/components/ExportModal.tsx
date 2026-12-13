@@ -10,6 +10,7 @@ import {
   Info,
   Palette,
   Plus,
+  Scissors,
   Trash2,
   X,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ import {
   DEFAULT_SUBTITLE_STYLE,
   findActiveCue,
   renderSubtitleCueOnCanvas,
+  splitTextIntoSubtitleCues,
   SUBTITLE_LANGUAGES,
 } from '../utils/subtitleRenderer';
 import { EXPORT_FORMATS, exportClipToFormat } from '../utils/videoExporter';
@@ -317,6 +319,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     );
   };
 
+  const handleSplitLongCues = () => {
+    setSubtitles((prev) =>
+      prev.flatMap((c) =>
+        splitTextIntoSubtitleCues(c.text, c.startMs, c.endMs, 9, 'split')
+      )
+    );
+  };
+
   const handleDownloadSrt = () => {
     const srt = cuesToSrt(subtitles);
     const blob = new Blob([srt], { type: 'text/plain;charset=utf-8' });
@@ -595,6 +605,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
                       {subtitles.length > 0 && (
                         <>
+                          <button
+                            type="button"
+                            onClick={handleSplitLongCues}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-[#0B0E14] hover:bg-[#171D2B] border border-[#222938] text-[11px] text-slate-300"
+                            title="Dividir párrafos largos en subtítulos cortos"
+                          >
+                            <Scissors className="w-3 h-3" />
+                            <span>Dividir</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleShiftAll(-250)}

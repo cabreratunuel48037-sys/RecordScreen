@@ -1,5 +1,6 @@
 import { pipeline } from '@huggingface/transformers';
 import { SubtitleCue } from '../types/studio';
+import { splitTextIntoSubtitleCues } from './subtitleRenderer';
 
 type AsrChunk = {
   text: string;
@@ -145,12 +146,9 @@ export async function transcribeBlobWithBrowserWhisper(
         ch.timestamp?.[1] ??
         (chunks[i + 1]?.timestamp?.[0] ?? Math.min(durationMs / 1000, startSec + 3.5));
 
-      cues.push({
-        id: `whisper-${Date.now()}-${i}`,
-        startMs: Math.max(0, Math.round(startSec * 1000)),
-        endMs: Math.max(Math.round(startSec * 1000) + 350, Math.round(endSec * 1000)),
-        text,
-      });
+      const startMs = Math.max(0, Math.round(startSec * 1000));
+      const endMs = Math.max(startMs + 350, Math.round(endSec * 1000));
+      cues.push(...splitTextIntoSubtitleCues(text, startMs, endMs, 9, `whisper-${i}`));
     }
     onProgress?.(100, 'Transcripción completada');
     return cues;
@@ -163,12 +161,11 @@ export async function transcribeBlobWithBrowserWhisper(
   }
 
   onProgress?.(100, 'Transcripción completada');
-  return [
-    {
-      id: `whisper-${Date.now()}-0`,
-      startMs: 0,
-      endMs: Math.max(1500, durationMs),
-      text: fallbackText,
-    },
-  ];
+  return splitTextIntoSubtitleCues(
+    fallbackText,
+    0,
+    Math.max(1500, durationMs),
+    9,
+    'whisper'
+  );
 }
