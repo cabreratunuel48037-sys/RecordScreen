@@ -139,6 +139,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{formatBytes(clip.sizeBytes)}</span>
+                    {clip.subtitles?.length > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{clip.subtitles.length} subtít.</span>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -149,7 +155,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Exportar formato</span>
+                    <span>Subtítulos y exportar</span>
                   </button>
 
                   <button

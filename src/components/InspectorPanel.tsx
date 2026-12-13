@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   AppWindow,
   Camera,
+  Captions,
   Crop,
   ExternalLink,
   FlipHorizontal2,
@@ -24,8 +25,11 @@ import {
   PolygonPreset,
   RecordingStatus,
   ResolutionPreset,
+  SubtitleStyleConfig,
 } from '../types/studio';
 import { getMaskPreviewSvgPath, POLYGON_PRESETS } from '../utils/maskGeometry';
+import { SUBTITLE_LANGUAGES } from '../utils/subtitleRenderer';
+import { SubtitleStyleControls } from './SubtitleStyleControls';
 
 interface InspectorPanelProps {
   captureMode: CaptureMode;
@@ -56,9 +60,14 @@ interface InspectorPanelProps {
   canvasDimensions: { width: number; height: number };
   recordingStatus: RecordingStatus;
   permissionError: string | null;
+  subtitleStyle: SubtitleStyleConfig;
+  onChangeSubtitleStyle: (updater: (prev: SubtitleStyleConfig) => SubtitleStyleConfig) => void;
+  speechSupported: boolean;
+  isDictating: boolean;
+  dictationError: string | null;
 }
 
-type InspectorTab = 'screen' | 'camera' | 'audio' | 'output';
+type InspectorTab = 'screen' | 'camera' | 'audio' | 'subtitles' | 'output';
 
 const BORDER_COLORS = [
   { label: 'Blanco', value: '#FFFFFF' },
@@ -105,6 +114,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   canvasDimensions,
   recordingStatus,
   permissionError,
+  subtitleStyle,
+  onChangeSubtitleStyle,
+  speechSupported,
+  isDictating,
+  dictationError,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>('screen');
   const isRecordingOrPaused =
@@ -219,15 +233,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   };
 
   return (
-    <aside className="w-full lg:w-[364px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#1E2432] bg-[#10141D] flex flex-col min-h-0">
+    <aside className="w-full lg:w-[404px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#1E2432] bg-[#10141D] flex flex-col min-h-0">
       {/* Segmented Inspector Tabs */}
       <div className="p-3 border-b border-[#1E2432] shrink-0">
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#0B0E14] border border-[#1D2330]">
+        <div className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-[#0B0E14] border border-[#1D2330]">
           {(
             [
               { id: 'screen', label: 'Pantalla', Icon: Monitor },
               { id: 'camera', label: 'Cámara', Icon: Camera },
               { id: 'audio', label: 'Audio', Icon: Mic },
+              { id: 'subtitles', label: 'Subtít.', Icon: Captions },
               { id: 'output', label: 'Salida', Icon: Sliders },
             ] as const
           ).map(({ id, label, Icon }) => {
@@ -237,7 +252,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`flex items-center justify-center gap-1 py-2 px-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
                   active
                     ? 'bg-[#1D2433] text-white'
                     : 'text-slate-400 hover:text-slate-200'
@@ -1259,6 +1274,118 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               </div>
             </section>
+          </>
+        )}
+        {/* SUBTITLES TAB */}
+        {activeTab === 'subtitles' && (
+          <>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    Dictado de voz y subtítulos
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Se editan tras grabar e incrustan al exportar
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={subtitleStyle.dictationEnabled}
+                  onClick={() =>
+                    onChangeSubtitleStyle((prev) => ({
+                      ...prev,
+                      dictationEnabled: !prev.dictationEnabled,
+                    }))
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    subtitleStyle.dictationEnabled ? 'bg-blue-600' : 'bg-[#262E40]'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      subtitleStyle.dictationEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-slate-300 block">
+                  Idioma de dictado y transcripción
+                </label>
+                <select
+                  value={subtitleStyle.language}
+                  onChange={(e) =>
+                    onChangeSubtitleStyle((prev) => ({
+                      ...prev,
+                      language: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#0B0E14] border border-[#232A3A] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                >
+                  {SUBTITLE_LANGUAGES.map((lang) => (
+                    <option key={lang.value} value={lang.value}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between py-1">
+                <span className="text-xs text-slate-300">
+                  Previsualizar estilo en el lienzo
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={subtitleStyle.showPreviewOnStage}
+                  onClick={() =>
+                    onChangeSubtitleStyle((prev) => ({
+                      ...prev,
+                      showPreviewOnStage: !prev.showPreviewOnStage,
+                    }))
+                  }
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    subtitleStyle.showPreviewOnStage ? 'bg-blue-600' : 'bg-[#262E40]'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      subtitleStyle.showPreviewOnStage ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {isDictating && (
+                <div className="px-3 py-2 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-xs text-emerald-200">
+                  Dictado en vivo activo — capturando subtítulos sin incrustarlos aún.
+                </div>
+              )}
+
+              {!speechSupported && subtitleStyle.dictationEnabled && (
+                <p className="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-500/20 rounded-lg p-2.5 leading-relaxed">
+                  Tu navegador no expone dictado Web Speech en vivo. Al detener la
+                  grabación podrás transcribir el audio localmente en el navegador con
+                  Whisper sin APIs externas.
+                </p>
+              )}
+
+              {dictationError && (
+                <p className="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-500/20 rounded-lg p-2.5 leading-relaxed">
+                  {dictationError}
+                </p>
+              )}
+            </section>
+
+            <div className="border-t border-[#1E2432]" />
+
+            <SubtitleStyleControls
+              styleConfig={subtitleStyle}
+              onChange={onChangeSubtitleStyle}
+            />
           </>
         )}
       </div>

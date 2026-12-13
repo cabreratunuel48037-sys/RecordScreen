@@ -1,13 +1,17 @@
 import { ArrayBufferTarget as Mp4ArrayBufferTarget, Muxer as Mp4Muxer } from 'mp4-muxer';
 import { ArrayBufferTarget as WebmArrayBufferTarget, Muxer as WebmMuxer } from 'webm-muxer';
 import { applyPalette, GIFEncoder, quantize } from 'gifenc';
-import { ExportFormat, RecordedClip } from '../types/studio';
+import { ExportFormat, RecordedClip, SubtitleCue, SubtitleStyleConfig } from '../types/studio';
+import { findActiveCue, renderSubtitleCueOnCanvas } from './subtitleRenderer';
 
 export interface ExportOptions {
   format: ExportFormat;
   fps?: number;
   gifWidth?: number;
   quality?: 'standard' | 'high';
+  burnSubtitles?: boolean;
+  subtitles?: SubtitleCue[];
+  subtitleStyle?: SubtitleStyleConfig;
   onProgress?: (percent: number, stage: string) => void;
   signal?: AbortSignal;
 }
@@ -122,7 +126,6 @@ async function loadVideoElement(url: string): Promise<HTMLVideoElement> {
     video.addEventListener('error', onError);
   });
 
-  // Resolve Infinity duration in Chromium WebM blobs
   if (!Number.isFinite(video.duration) || video.duration === 0) {
     video.currentTime = 1e6;
     await new Promise<void>((resolve) => {
@@ -167,7 +170,9 @@ async function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void
 
 async function decodeClipAudio(blob: Blob): Promise<AudioBuffer | null> {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
     const ctx = new AudioCtx();
     try {
@@ -203,7 +208,7 @@ function encodeWavFromAudioBuffer(buffer: AudioBuffer): Blob {
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * blockAlign, true);
@@ -239,7 +244,6 @@ async function encodeAudioWithEncoder(
   const numberOfChannels = Math.min(2, audioBuffer.numberOfChannels);
   const sampleRate = audioCodec === 'opus' ? 48000 : audioBuffer.sampleRate;
 
-  // Resample if Opus requires 48kHz
   let workingBuffer = audioBuffer;
   if (audioBuffer.sampleRate !== sampleRate && typeof OfflineAudioContext !== 'undefined') {
     const offline = new OfflineAudioContext(
@@ -306,11 +310,19 @@ async function transcodeWithWebCodecs(
   targetContainer: 'mp4' | 'webm' | 'mkv',
   fps: number,
   quality: 'standard' | 'high',
+  burnSubtitles: boolean,
+  subtitles: SubtitleCue[],
+  subtitleStyle: SubtitleStyleConfig,
   onProgress?: (percent: number, stage: string) => void,
   signal?: AbortSignal
 ): Promise<Blob> {
   if (typeof VideoEncoder === 'undefined') {
-    throw new Error('Tu navegador no soporta WebCodecs VideoEncoder para transcodificar.');
+    throw new Error('Tu navegador no soporta WebCodecs VideoEncoder para procesar el video.');
+  }
+
+  // Ensure document fonts are loaded before rendering Canvas 2D subtitles
+  if (burnSubtitles && subtitles.length > 0 && document.fonts?.ready) {
+    await document.fonts.ready.catch(() => undefined);
   }
 
   onProgress?.(4, 'Analizando pista de video...');
@@ -324,7 +336,6 @@ async function transcodeWithWebCodecs(
       : clip.durationMs / 1000
   );
 
-  // Pick best supported video codec for target container
   const videoCodecCandidates: Array<{
     webcodecs: string;
     mp4Muxer: 'avc' | 'vp9' | 'av1';
@@ -366,7 +377,6 @@ async function transcodeWithWebCodecs(
   onProgress?.(10, 'Procesando pista de audio...');
   const audioBuffer = clip.hasAudio ? await decodeClipAudio(clip.blob) : null;
 
-  // Determine supported audio codec for container
   let audioConfig:
     | { muxCodec: 'aac' | 'opus'; sampleRate: number; numberOfChannels: number }
     | undefined;
@@ -467,6 +477,14 @@ async function transcodeWithWebCodecs(
     await seekVideo(video, t);
     ctx.drawImage(video, 0, 0, width, height);
 
+    if (burnSubtitles && subtitles.length > 0) {
+      const timeMs = t * 1000;
+      const cue = findActiveCue(subtitles, timeMs);
+      if (cue) {
+        renderSubtitleCueOnCanvas(ctx, width, height, cue, timeMs, subtitleStyle);
+      }
+    }
+
     const frame = new VideoFrame(canvas, {
       timestamp: i * frameDurationUs,
       duration: frameDurationUs,
@@ -475,13 +493,17 @@ async function transcodeWithWebCodecs(
     videoEncoder.encode(frame, { keyFrame });
     frame.close();
 
-    // Yield periodically to keep UI responsive & encoder queue healthy
     if (videoEncoder.encodeQueueSize > 8) {
       await new Promise((r) => setTimeout(r, 8));
     }
 
     const pct = 15 + Math.round(((i + 1) / totalFrames) * 70);
-    onProgress?.(pct, `Codificando fotograma ${i + 1} de ${totalFrames}...`);
+    onProgress?.(
+      pct,
+      burnSubtitles && subtitles.length > 0
+        ? `Incrustando subtítulos y codificando (${i + 1}/${totalFrames})...`
+        : `Codificando fotograma ${i + 1} de ${totalFrames}...`
+    );
   }
 
   await videoEncoder.flush();
@@ -512,9 +534,16 @@ async function exportGif(
   clip: RecordedClip,
   fps: number,
   targetWidth: number,
+  burnSubtitles: boolean,
+  subtitles: SubtitleCue[],
+  subtitleStyle: SubtitleStyleConfig,
   onProgress?: (percent: number, stage: string) => void,
   signal?: AbortSignal
 ): Promise<Blob> {
+  if (burnSubtitles && subtitles.length > 0 && document.fonts?.ready) {
+    await document.fonts.ready.catch(() => undefined);
+  }
+
   onProgress?.(5, 'Preparando fotogramas para GIF...');
   const video = await loadVideoElement(clip.url);
   const srcW = video.videoWidth || clip.width || 1280;
@@ -546,6 +575,15 @@ async function exportGif(
     const t = Math.min(durationSec - 0.005, i / fps);
     await seekVideo(video, t);
     ctx.drawImage(video, 0, 0, width, height);
+
+    if (burnSubtitles && subtitles.length > 0) {
+      const timeMs = t * 1000;
+      const cue = findActiveCue(subtitles, timeMs);
+      if (cue) {
+        renderSubtitleCueOnCanvas(ctx, width, height, cue, timeMs, subtitleStyle);
+      }
+    }
+
     const { data } = ctx.getImageData(0, 0, width, height);
     const palette = quantize(data, 256);
     const index = applyPalette(data, palette);
@@ -561,16 +599,31 @@ async function exportGif(
   onProgress?.(98, 'Finalizando archivo GIF...');
   gif.finish();
   const bytes = gif.bytes();
-  return new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
-    type: 'image/gif',
-  });
+  return new Blob(
+    [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+    {
+      type: 'image/gif',
+    }
+  );
 }
 
 export async function exportClipToFormat(
   clip: RecordedClip,
   options: ExportOptions
 ): Promise<ExportResult> {
-  const { format, fps = 30, gifWidth = 720, quality = 'high', onProgress, signal } = options;
+  const {
+    format,
+    fps = 30,
+    gifWidth = 720,
+    quality = 'high',
+    burnSubtitles = false,
+    subtitles = clip.subtitles ?? [],
+    subtitleStyle = clip.subtitleStyle,
+    onProgress,
+    signal,
+  } = options;
+
+  const shouldBurn = Boolean(burnSubtitles && subtitles.length > 0 && subtitleStyle);
 
   if (format === 'wav') {
     onProgress?.(20, 'Decodificando pista de audio...');
@@ -585,22 +638,42 @@ export async function exportClipToFormat(
   }
 
   if (format === 'gif') {
-    const gifBlob = await exportGif(clip, Math.min(20, fps), gifWidth, onProgress, signal);
+    const gifBlob = await exportGif(
+      clip,
+      Math.min(20, fps),
+      gifWidth,
+      shouldBurn,
+      subtitles,
+      subtitleStyle,
+      onProgress,
+      signal
+    );
     onProgress?.(100, 'Listo');
     return { blob: gifBlob, extension: 'gif', mimeType: 'image/gif' };
   }
 
-  if (format === 'webm' && clip.mimeType.includes('webm')) {
+  // Instant direct download ONLY if container matches AND we don't need to burn subtitles
+  if (!shouldBurn && format === 'webm' && clip.mimeType.includes('webm')) {
     onProgress?.(100, 'Listo');
     return { blob: clip.blob, extension: 'webm', mimeType: 'video/webm' };
   }
 
-  if (format === 'mp4' && clip.mimeType.includes('mp4')) {
+  if (!shouldBurn && format === 'mp4' && clip.mimeType.includes('mp4')) {
     onProgress?.(100, 'Listo');
     return { blob: clip.blob, extension: 'mp4', mimeType: 'video/mp4' };
   }
 
-  const blob = await transcodeWithWebCodecs(clip, format, fps, quality, onProgress, signal);
+  const blob = await transcodeWithWebCodecs(
+    clip,
+    format,
+    fps,
+    quality,
+    shouldBurn,
+    subtitles,
+    subtitleStyle,
+    onProgress,
+    signal
+  );
   onProgress?.(100, 'Listo');
   const mimeMap: Record<'mp4' | 'webm' | 'mkv', string> = {
     mp4: 'video/mp4',

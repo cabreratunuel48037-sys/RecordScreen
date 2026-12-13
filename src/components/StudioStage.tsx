@@ -17,8 +17,11 @@ import {
   CropArea,
   OutputConfig,
   RecordingStatus,
+  SubtitleCue,
+  SubtitleStyleConfig,
 } from '../types/studio';
 import { buildCameraMaskPath, drawVideoCover } from '../utils/maskGeometry';
+import { renderSubtitleCueOnCanvas } from '../utils/subtitleRenderer';
 
 interface StudioStageProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -42,6 +45,10 @@ interface StudioStageProps {
   countdownValue: number;
   screenDimensions: { width: number; height: number };
   onCanvasDimensionsChange: (dims: { width: number; height: number }) => void;
+  subtitleStyle: SubtitleStyleConfig;
+  liveInterimText: string;
+  liveDictatedCues: SubtitleCue[];
+  elapsedMs: number;
 }
 
 type DragTarget =
@@ -115,8 +122,13 @@ export const StudioStage: React.FC<StudioStageProps> = ({
   countdownValue,
   screenDimensions,
   onCanvasDimensionsChange,
+  subtitleStyle,
+  liveInterimText,
+  liveDictatedCues,
+  elapsedMs,
 }) => {
   const stageWrapperRef = useRef<HTMLDivElement | null>(null);
+  const subtitleOverlayRef = useRef<HTMLCanvasElement | null>(null);
   const [dragState, setDragState] = useState<DragTarget | null>(null);
   const [isHoveringCamera, setIsHoveringCamera] = useState(false);
 
@@ -231,6 +243,79 @@ export const StudioStage: React.FC<StudioStageProps> = ({
       ctx.restore();
     }
   }, [canvasRef, screenVideoRef, cameraVideoRef]);
+
+  // Separate non-recorded subtitle preview loop (never burned into live MediaRecorder canvas)
+  useEffect(() => {
+    let rafId = 0;
+    const renderOverlay = () => {
+      const overlay = subtitleOverlayRef.current;
+      if (overlay) {
+        const { width: cw, height: ch } = canvasSize;
+        if (overlay.width !== cw || overlay.height !== ch) {
+          overlay.width = cw;
+          overlay.height = ch;
+        }
+        const octx = overlay.getContext('2d');
+        if (octx) {
+          octx.clearRect(0, 0, cw, ch);
+
+          if (isRecordingOrPaused) {
+            const latestCue = liveDictatedCues[liveDictatedCues.length - 1];
+            const showRecentCue =
+              latestCue && elapsedMs - latestCue.endMs < 2200 ? latestCue : null;
+
+            if (liveInterimText.trim()) {
+              renderSubtitleCueOnCanvas(
+                octx,
+                cw,
+                ch,
+                {
+                  text: liveInterimText.trim(),
+                  startMs: 0,
+                  endMs: 4000,
+                },
+                performance.now() % 4000,
+                subtitleStyle
+              );
+            } else if (showRecentCue) {
+              renderSubtitleCueOnCanvas(
+                octx,
+                cw,
+                ch,
+                showRecentCue,
+                elapsedMs,
+                subtitleStyle
+              );
+            }
+          } else if (subtitleStyle.showPreviewOnStage && subtitleStyle.dictationEnabled) {
+            const loopMs = performance.now() % 3200;
+            renderSubtitleCueOnCanvas(
+              octx,
+              cw,
+              ch,
+              {
+                text: 'Así se verán tus subtítulos al exportar',
+                startMs: 0,
+                endMs: 3200,
+              },
+              loopMs,
+              subtitleStyle
+            );
+          }
+        }
+      }
+      rafId = requestAnimationFrame(renderOverlay);
+    };
+    rafId = requestAnimationFrame(renderOverlay);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    canvasSize,
+    isRecordingOrPaused,
+    liveInterimText,
+    liveDictatedCues,
+    elapsedMs,
+    subtitleStyle,
+  ]);
 
   useEffect(() => {
     let worker: Worker | null = null;
@@ -515,6 +600,12 @@ export const StudioStage: React.FC<StudioStageProps> = ({
           <canvas
             ref={canvasRef}
             className="w-full h-full block object-contain"
+          />
+
+          {/* Non-recorded Subtitle Preview Overlay Canvas */}
+          <canvas
+            ref={subtitleOverlayRef}
+            className="absolute inset-0 w-full h-full pointer-events-none z-10 object-contain"
           />
 
           {/* Empty / Source selection prompt overlay when no screen stream yet */}

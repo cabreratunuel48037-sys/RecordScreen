@@ -9,6 +9,7 @@ import { TopBar } from './components/TopBar';
 import { TransportBar } from './components/TransportBar';
 import { useAudioMixer } from './hooks/useAudioMixer';
 import { useMediaDevices } from './hooks/useMediaDevices';
+import { useSpeechDictation } from './hooks/useSpeechDictation';
 import {
   AudioConfig,
   BitratePreset,
@@ -18,8 +19,11 @@ import {
   OutputConfig,
   RecordedClip,
   RecordingStatus,
+  SubtitleCue,
+  SubtitleStyleConfig,
   WorkspaceTab,
 } from './types/studio';
+import { DEFAULT_SUBTITLE_STYLE } from './utils/subtitleRenderer';
 import { selectBestRecordingMimeType } from './utils/videoExporter';
 
 const BITRATE_MAP: Record<BitratePreset, number> = {
@@ -75,6 +79,10 @@ export default function App() {
     preferredContainer: 'webm',
   });
 
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleConfig>(
+    DEFAULT_SUBTITLE_STYLE
+  );
+
   const [displayStream, setDisplayStream] = useState<MediaStream | null>(null);
   const [screenSourceLabel, setScreenSourceLabel] = useState('');
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
@@ -118,6 +126,37 @@ export default function App() {
 
   const { micLevel, systemLevel, hasSystemAudioTrack, getMixedAudioTracks } =
     useAudioMixer(audioConfig, micStream, displayStream);
+
+  const recordingStatusRef = useRef<RecordingStatus>(recordingStatus);
+  recordingStatusRef.current = recordingStatus;
+
+  const subtitleStyleRef = useRef<SubtitleStyleConfig>(subtitleStyle);
+  subtitleStyleRef.current = subtitleStyle;
+
+  const getCurrentRecordingElapsedMs = useCallback(() => {
+    if (recordingStatusRef.current === 'recording') {
+      return accumulatedMsRef.current + (performance.now() - segmentStartRef.current);
+    }
+    return accumulatedMsRef.current;
+  }, []);
+
+  const {
+    isSupported: speechSupported,
+    isListening: isDictating,
+    interimText: liveInterimText,
+    dictatedCues: liveDictatedCues,
+    dictationError,
+    resetCues: resetDictatedCues,
+    getSnapshotCues,
+  } = useSpeechDictation({
+    enabled: subtitleStyle.dictationEnabled,
+    language: subtitleStyle.language,
+    recordingStatus,
+    getElapsedMs: getCurrentRecordingElapsedMs,
+  });
+
+  const getSnapshotCuesRef = useRef(getSnapshotCues);
+  getSnapshotCuesRef.current = getSnapshotCues;
 
   // Sync camera stream with cameraConfig
   useEffect(() => {
@@ -454,6 +493,7 @@ export default function App() {
     accumulatedMsRef.current = 0;
     segmentStartRef.current = performance.now();
     setElapsedMs(0);
+    resetDictatedCues();
     recordingCanvasSizeRef.current = { ...canvasDimensions };
     recordingHasAudioRef.current = audioTracks.length > 0;
 
@@ -470,6 +510,7 @@ export default function App() {
       const durationMs = Math.max(200, accumulatedMsRef.current);
       const now = new Date();
       const timeTag = now.toTimeString().slice(0, 5).replace(':', '-');
+      const capturedSubtitles = getSnapshotCuesRef.current();
 
       const clip: RecordedClip = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -483,6 +524,8 @@ export default function App() {
         createdAt: Date.now(),
         hasAudio: recordingHasAudioRef.current,
         sizeBytes: blob.size,
+        subtitles: capturedSubtitles,
+        subtitleStyle: { ...subtitleStyleRef.current },
       };
 
       setClips((prev) => [clip, ...prev]);
@@ -501,6 +544,7 @@ export default function App() {
     outputConfig.preferredContainer,
     getMixedAudioTracks,
     canvasDimensions,
+    resetDictatedCues,
   ]);
 
   const startRecordingFlow = useCallback(async () => {
@@ -720,6 +764,10 @@ export default function App() {
               countdownValue={countdownValue}
               screenDimensions={screenDimensions}
               onCanvasDimensionsChange={setCanvasDimensions}
+              subtitleStyle={subtitleStyle}
+              liveInterimText={liveInterimText}
+              liveDictatedCues={liveDictatedCues}
+              elapsedMs={elapsedMs}
             />
 
             <TransportBar
@@ -728,6 +776,7 @@ export default function App() {
               hasScreenStream={Boolean(displayStream)}
               cameraConfig={cameraConfig}
               audioConfig={audioConfig}
+              dictationEnabled={subtitleStyle.dictationEnabled}
               onToggleCamera={() =>
                 setCameraConfig((prev) => ({ ...prev, enabled: !prev.enabled }))
               }
@@ -738,6 +787,12 @@ export default function App() {
                 setAudioConfig((prev) => ({
                   ...prev,
                   systemAudioEnabled: !prev.systemAudioEnabled,
+                }))
+              }
+              onToggleDictation={() =>
+                setSubtitleStyle((prev) => ({
+                  ...prev,
+                  dictationEnabled: !prev.dictationEnabled,
                 }))
               }
               onStartRecording={startRecordingFlow}
@@ -777,6 +832,11 @@ export default function App() {
             canvasDimensions={canvasDimensions}
             recordingStatus={recordingStatus}
             permissionError={permissionError}
+            subtitleStyle={subtitleStyle}
+            onChangeSubtitleStyle={setSubtitleStyle}
+            speechSupported={speechSupported}
+            isDictating={isDictating}
+            dictationError={dictationError}
           />
         </main>
       ) : (
@@ -797,7 +857,28 @@ export default function App() {
         />
       )}
 
-      <ExportModal clip={exportClip} onClose={() => setExportClip(null)} />
+      <ExportModal
+        clip={exportClip}
+        onClose={() => setExportClip(null)}
+        onUpdateClipSubtitles={(
+          clipId: string,
+          nextSubtitles: SubtitleCue[],
+          nextStyle: SubtitleStyleConfig
+        ) => {
+          setClips((prev) =>
+            prev.map((c) =>
+              c.id === clipId
+                ? { ...c, subtitles: nextSubtitles, subtitleStyle: nextStyle }
+                : c
+            )
+          );
+          setExportClip((prev) =>
+            prev && prev.id === clipId
+              ? { ...prev, subtitles: nextSubtitles, subtitleStyle: nextStyle }
+              : prev
+          );
+        }}
+      />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Camera,
   CameraOff,
+  Captions,
   Mic,
   MicOff,
   Pause,
@@ -19,9 +20,11 @@ interface TransportBarProps {
   hasScreenStream: boolean;
   cameraConfig: CameraOverlayConfig;
   audioConfig: AudioConfig;
+  dictationEnabled: boolean;
   onToggleCamera: () => void;
   onToggleMic: () => void;
   onToggleSystemAudio: () => void;
+  onToggleDictation: () => void;
   onStartRecording: () => void;
   onPauseRecording: () => void;
   onResumeRecording: () => void;
@@ -35,9 +38,11 @@ export const TransportBar: React.FC<TransportBarProps> = ({
   hasScreenStream,
   cameraConfig,
   audioConfig,
+  dictationEnabled,
   onToggleCamera,
   onToggleMic,
   onToggleSystemAudio,
+  onToggleDictation,
   onStartRecording,
   onPauseRecording,
   onResumeRecording,
@@ -102,6 +107,20 @@ export const TransportBar: React.FC<TransportBarProps> = ({
             <VolumeX className="w-3.5 h-3.5" />
           )}
           <span>Audio equipo</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleDictation}
+          className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border whitespace-nowrap transition-colors ${
+            dictationEnabled
+              ? 'bg-[#1A2130] border-[#2C374F] text-slate-100'
+              : 'bg-[#0B0E14] border-[#1E2432] text-slate-400 hover:text-slate-200'
+          }`}
+          title="Activar o desactivar dictado de subtítulos"
+        >
+          <Captions className={`w-3.5 h-3.5 ${dictationEnabled ? 'text-amber-400' : ''}`} />
+          <span>Subtítulos</span>
         </button>
       </div>
 

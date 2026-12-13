@@ -21,6 +21,60 @@ export type ExportFormat = 'mp4' | 'webm' | 'mkv' | 'gif' | 'wav';
 
 export type WorkspaceTab = 'studio' | 'library';
 
+export type SubtitleVerticalPosition = 'top' | 'middle' | 'bottom';
+export type SubtitleAlign = 'left' | 'center' | 'right';
+export type SubtitleBgMode = 'none' | 'box' | 'word-highlight';
+export type SubtitleAnimation =
+  | 'none'
+  | 'fade'
+  | 'pop'
+  | 'slide-up'
+  | 'typewriter'
+  | 'karaoke';
+
+export interface SubtitleCue {
+  id: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+export interface SubtitleStyleConfig {
+  dictationEnabled: boolean;
+  language: string;
+  showPreviewOnStage: boolean;
+  position: SubtitleVerticalPosition;
+  verticalOffsetPct: number; // 4 to 45 (% from edge or center)
+  align: SubtitleAlign;
+  maxWidthPct: number; // 40 to 95
+  fontFamily: string;
+  fontSizePx: number; // reference size at 1080p height (24 to 96)
+  fontWeight: 600 | 700 | 800;
+  italic: boolean;
+  uppercase: boolean;
+  letterSpacingPx: number;
+  color: string;
+  useGradient: boolean;
+  gradientFrom: string;
+  gradientTo: string;
+  gradientAngle: number; // degrees
+  outlineWidth: number; // 0 to 12
+  outlineColor: string;
+  shadowBlur: number; // 0 to 28
+  shadowOffsetY: number; // 0 to 12
+  shadowColor: string;
+  extrusion3DDepth: number; // 0 to 12
+  extrusion3DColor: string;
+  bgMode: SubtitleBgMode;
+  bgColor: string;
+  bgOpacity: number; // 0.1 to 1
+  bgRadius: number; // 0 to 24
+  bgPaddingX: number; // 6 to 28
+  bgPaddingY: number; // 4 to 18
+  highlightTextColor: string;
+  animation: SubtitleAnimation;
+}
+
 export interface CameraOverlayConfig {
   enabled: boolean;
   deviceId: string;
@@ -85,6 +139,8 @@ export interface RecordedClip {
   createdAt: number;
   hasAudio: boolean;
   sizeBytes: number;
+  subtitles: SubtitleCue[];
+  subtitleStyle: SubtitleStyleConfig;
 }
 
 export interface MediaDeviceLists {
