@@ -19,6 +19,33 @@
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
+
+  a[href],
+  button,
+  select,
+  summary,
+  [role="button"],
+  [role="switch"],
+  [role="tab"],
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"],
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="color"],
+  input[type="file"],
+  label:has(> input[type="color"]),
+  label:has(> input[type="checkbox"]),
+  label:has(> input[type="radio"]) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
 }
 
 /* Custom studio range input */
@@ -29,6 +56,7 @@ input[type="range"].studio-slider {
   border-radius: 9999px;
   background: #232938;
   outline: none;
+  cursor: pointer;
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {

@@ -289,8 +289,10 @@ function hexToRgba(hexOrRgba: string, alphaOverride?: number): string {
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
+type Canvas2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
+  ctx: Canvas2DContext,
   x: number,
   y: number,
   w: number,
@@ -323,7 +325,7 @@ interface WrappedLine {
 }
 
 function measureWordWithSpacing(
-  ctx: CanvasRenderingContext2D,
+  ctx: Canvas2DContext,
   word: string,
   letterSpacing: number
 ): number {
@@ -337,7 +339,7 @@ function measureWordWithSpacing(
 }
 
 function drawTextWithSpacing(
-  ctx: CanvasRenderingContext2D,
+  ctx: Canvas2DContext,
   text: string,
   x: number,
   y: number,
@@ -376,7 +378,7 @@ export function findActiveCue(
  * wrapped lines so it never exceeds style.maxLines rows on screen at once.
  */
 export function renderSubtitleCueOnCanvas(
-  ctx: CanvasRenderingContext2D,
+  ctx: Canvas2DContext,
   canvasWidth: number,
   canvasHeight: number,
   cue: { text: string; startMs: number; endMs: number },

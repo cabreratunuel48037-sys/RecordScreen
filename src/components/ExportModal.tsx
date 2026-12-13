@@ -98,13 +98,14 @@ function estimateConversionRange(
 
   const totalFrames = Math.ceil(durationSec * exportFps);
   const fpsFactor = exportFps / 30;
-  const est = durationSec * (burningSubtitles ? 1.25 : 1.15) * pixelFactor * fpsFactor;
+  // Sequential WebCodecs + hardware acceleration + zero-copy audio passthrough
+  const est = durationSec * (burningSubtitles ? 0.24 : 0.16) * pixelFactor * fpsFactor;
   return {
-    minSec: Math.max(3, Math.round(est * 0.75)),
-    maxSec: Math.max(6, Math.round(est * 1.5)),
+    minSec: Math.max(2, Math.round(est * 0.7)),
+    maxSec: Math.max(4, Math.round(est * 1.6)),
     note: burningSubtitles
-      ? `Se incrustarán los subtítulos y recodificarán ~${totalFrames} fotogramas (${exportFps} fps) en tu navegador.`
-      : `Se recodificarán ~${totalFrames} fotogramas (${exportFps} fps) en tu navegador.`,
+      ? `Incrustar subtítulos requiere decodificar y recodificar ~${totalFrames} fotogramas (${exportFps} fps) con WebCodecs acelerado. Si quieres descarga inmediata (0 s), desactiva esta opción y descarga el .SRT.`
+      : `Se recodificará secuencialmente a ${exportFps} fps (~${totalFrames} fotogramas) con WebCodecs acelerado en tu navegador.`,
   };
 }
 
@@ -774,7 +775,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       </div>
                       <p className="text-[11px] text-slate-400 mt-0.5">
                         {subtitles.length > 0
-                          ? `Se grabarán ${subtitles.length} líneas con sus efectos y animaciones.`
+                          ? `Graba ${subtitles.length} líneas sobre el video (procesado rápido). Desactívalo para descarga instantánea.`
                           : 'No hay subtítulos aún; añádelos o transcríbelos en la pestaña Subtítulos.'}
                       </p>
                     </div>
